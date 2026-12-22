@@ -117,6 +117,11 @@ async function serveStatic(req, res, pathname) {
       return;
     }
   }
+  // A folder cannot be streamed: refuse it before any headers go out.
+  if (!s.isFile()) {
+    res.writeHead(404).end('not found');
+    return;
+  }
   const ext = extname(file);
   const immutable = rel.startsWith('/assets/');
   res.writeHead(200, {
@@ -129,13 +134,26 @@ async function serveStatic(req, res, pathname) {
         : 'no-cache',
   });
   if (req.method === 'HEAD') return res.end();
-  createReadStream(file).pipe(res);
+  // Without this handler a read error would stop the whole server.
+  createReadStream(file)
+    .on('error', (err) => {
+      console.error(`${pathname}: ${err.message}`);
+      res.destroy();
+    })
+    .pipe(res);
 }
 
 // ---------------- server ----------------
 
 const server = createServer(async (req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host ?? 'localhost'}`);
+  let url;
+  try {
+    url = new URL(req.url, `http://${req.headers.host ?? 'localhost'}`);
+  } catch {
+    // e.g. "//": an uncaught error here would also stop the server
+    res.writeHead(400).end('bad request');
+    return;
+  }
   const p = url.pathname;
   try {
     if (p === '/healthz') {
